@@ -71,6 +71,7 @@
     .seg-btn:hover { color: var(--ink); }
     .seg-btn.is-active { background: #fff; color: var(--ink); box-shadow: 0 1px 3px rgba(0,0,0,.14); }
     .seg-sm .seg-btn { font-size: 13px; padding: 5px 12px; }
+    @media (max-width: 440px) { .topbar .seg-btn { font-size: 13px; padding: 7px 10px; } .topbar-inner { gap: 10px; } }
     .seg-red .seg-btn.is-active { background: var(--red); color: #fff; }
 
     /* ---------- Buttons ---------- */
@@ -287,6 +288,7 @@
         <button type="button" id="tab-builder" role="tab" onclick="switchMode('builder')" class="seg-btn">Build</button>
         <button type="button" id="tab-quiz" role="tab" onclick="switchMode('quiz')" class="seg-btn">Quiz</button>
         <button type="button" id="tab-gym" role="tab" onclick="switchMode('gym')" class="seg-btn">Gym</button>
+        <button type="button" id="tab-ws" role="tab" onclick="switchMode('ws')" class="seg-btn">Worksheets</button>
       </div>
 
       <div class="top-actions">
@@ -496,6 +498,8 @@
     </section>
     <!-- ===================== GYM ===================== -->
     <section id="view-gym" class="hidden"><div id="gym-root"></div></section>
+    <!-- ===================== WORKSHEETS ===================== -->
+    <section id="view-ws" class="hidden"><div id="ws-root"></div></section>
   </main>
 
   <!-- ===================== VERB LIST ===================== -->
@@ -646,6 +650,7 @@
   </div>
 
   <script src="gym.js"></script>
+  <script src="worksheet.js"></script>
   <script>
     const VERBS_DB = [
       // --- 1st Conjugation (-o, -are) [32 verbs: 23 L1 + 9 L2] ---
@@ -1286,13 +1291,14 @@
 
     function switchMode(mode) {
       state.mode = mode;
-      ["sorter", "builder", "quiz", "gym"].forEach(m => {
+      ["sorter", "builder", "quiz", "gym", "ws"].forEach(m => {
         document.getElementById(`view-${m}`).classList.toggle("hidden", mode !== m);
         document.getElementById(`tab-${m}`).classList.toggle("is-active", mode === m);
       });
       if (mode === "builder" && !state.currentChallenge) nextBuilderChallenge();
       if (mode === "quiz" && !quiz.q && quiz.asked === 0) newQuizRound();
       if (mode === "gym") Gym.show();
+      if (mode === "ws") Worksheet.show();
     }
 
 
@@ -2357,8 +2363,47 @@
         glovesImg: "gym/gloves.jpg", robotImg: "gym/robot.jpg", wallImg: "gym/wall.jpg" });
     }
 
+    // ================= WORKSHEETS =================
+    const WS_PAPER = {
+      robot: { printTitle: "Missing vowels", printDesc: "Put the vowels back into each form." },
+      boxing: { printable: false }
+    };
+    // Pick words for a sorting table so every column gets some
+    function wsSpread(items, colOf, cols, total) {
+      const per = Math.max(2, Math.ceil(total / cols.length));
+      return cols.flatMap(c => gShuffle(items.filter(x => colOf(x) === c)).slice(0, per));
+    }
+    const WS_EXTRA = [
+      { id: "ws-sort", group: "Sorting", icon: "🗂️", title: "Sort into conjugations", desc: "Write each verb in its conjugation column.", kind: "sort",
+        make() {
+          const cols = activeConjs();
+          const verbs = wsSpread(getFilteredVerbs(), v => v.conj, cols, 16);
+          if (cols.length < 2 || verbs.length < 4) return { error: "Choose at least two conjugations." };
+          return { type: "sort", rounds: [{ columns: cols.map(k => CONJ_META[k].name), words: verbs.map(v => ({ word: `${v.pres1}, ${v.inf}`, col: CONJ_META[v.conj].name })) }] };
+        } },
+      { id: "ws-english", group: "Translation", icon: "🇬🇧", title: "Translate into English", desc: "Write the English for each Latin verb form.", kind: "toEnglish",
+        make() {
+          return { type: "typed", rounds: gRounds(GYM_N, () => {
+            const x = gTarget(); if (!x) return null;
+            const others = ["present", "imperfect", "perfect"].flatMap(t => [0, 1, 2, 3, 4, 5].filter(p => gForm(x.v, t, p) === x.f && !(t === x.t && p === x.p)).map(p => gEngShort(x.v, t, p)));
+            return { key: x.f, printPrompt: `<span class="ws-lat" style="font-size:12.5pt">${x.f}</span>`, sub: gDict(x.v),
+              show: gEng(x.v, x.t, x.p) + (others.length ? ` (or ${others.join(", ")})` : "") };
+          }) };
+        } }
+    ];
+    function wsSummary() {
+      const tenses = gym.tense === "all" ? "present, imperfect and perfect" : gym.tense;
+      const persons = gym.persons.length === 6 ? "all persons" : gym.persons.map(p => PERSON_SHORT[p]).join(", ");
+      return `CE Latin Level ${state.levelFilter}${state.newOnly ? " (new verbs only)" : ""} · ${activeConjs().map(k => CONJ_META[k].short).join(", ")} · ${tenses} · ${persons}`;
+    }
+    function wsInit() {
+      const acts = GYM_ACTIVITIES.map(a => ({ ...a, ...(WS_PAPER[a.id] || {}) }));
+      Worksheet.init({ root: "ws-root", appName: "Verb Builder", icon: "icon.png", activities: acts, extra: WS_EXTRA, summary: wsSummary, controls: gymControls });
+    }
+
     window.addEventListener("DOMContentLoaded", () => {
       gymInit();
+      wsInit();
       const byLevel = [1, 2, 3].map(l => VERBS_DB.filter(v => v.level === l).length);
       document.getElementById("header-verb-count").textContent = VERBS_DB.length;
       document.getElementById("verblist-sub").textContent =
