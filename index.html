@@ -1187,13 +1187,31 @@
       return state.newOnly ? v.level === lvl : v.level <= lvl;
     }
 
+    // Conjugations with at least one verb at the current level setting
+    function conjsAtLevel() {
+      return ["1", "2", "3", "3.5", "4", "irreg"].filter(k => VERBS_DB.some(v => v.conj === k && levelMatches(v)));
+    }
+    // Selected conjugations that have verbs: the only buckets shown
+    function activeConjs() {
+      const avail = conjsAtLevel();
+      return state.selectedConjs.filter(k => avail.includes(k));
+    }
+    function ensurePool() {
+      if (activeConjs().length) return false;
+      state.selectedConjs = conjsAtLevel();
+      return true;
+    }
+    const POOL_NOTE = "None of the selected conjugations has verbs at this level, so all of them are now selected.";
+
     function setNewOnly(on) {
       state.newOnly = on;
+      const changed = ensurePool();
       renderFilterBar();
       renderSorterBuckets();
       dealSorterDeck();
       nextBuilderChallenge();
       if (state.mode === "quiz") newQuizRound();
+      if (changed) showSorterFeedback(POOL_NOTE, "warn");
     }
 
     function getFilteredVerbs() {
@@ -1207,18 +1225,21 @@
     function setLevelFilter(lvl) {
       state.levelFilter = lvl;
       ["1", "2", "3"].forEach(k => document.getElementById(`lvl-${k}`).classList.toggle("is-active", k === lvl));
+      const changed = ensurePool();
       renderFilterBar();
       renderSorterBuckets();
       dealSorterDeck();
       nextBuilderChallenge();
       if (state.mode === "quiz") newQuizRound();
+      if (changed) showSorterFeedback(POOL_NOTE, "warn");
     }
 
     function toggleConjFilter(conjKey) {
       const idx = state.selectedConjs.indexOf(conjKey);
       if (idx > -1) {
-        if (state.selectedConjs.length === 1) {
-          showSorterFeedback("At least one conjugation family must remain selected.", "warn");
+        const avail = conjsAtLevel();
+        if (!state.selectedConjs.some(k => k !== conjKey && avail.includes(k))) {
+          showSorterFeedback("Keep at least one conjugation with verbs at this level selected.", "warn");
           return;
         }
         state.selectedConjs.splice(idx, 1);
@@ -1246,7 +1267,9 @@
         const count = VERBS_DB.filter(v => v.conj === k && levelMatches(v)).length;
         document.getElementById(`count-pill-${k}`).textContent = count;
         const pill = document.getElementById(`filter-pill-${k}`);
-        const on = state.selectedConjs.includes(k);
+        const on = state.selectedConjs.includes(k) && count > 0;
+        pill.disabled = count === 0;
+        pill.style.opacity = count === 0 ? ".4" : "";
         pill.classList.toggle("is-active", on);
         pill.setAttribute("aria-pressed", on);
       });
@@ -1312,7 +1335,7 @@
 
     function renderSorterBuckets() {
       const grid = document.getElementById("sorter-buckets-grid");
-      const activeKeys = ["1", "2", "3", "3.5", "4", "irreg"].filter(k => state.selectedConjs.includes(k));
+      const activeKeys = activeConjs();
       grid.innerHTML = activeKeys.map(k => {
         const meta = CONJ_META[k];
         return `
