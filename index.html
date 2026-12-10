@@ -286,6 +286,7 @@
         <button type="button" id="tab-sorter" role="tab" onclick="switchMode('sorter')" class="seg-btn is-active">Sort</button>
         <button type="button" id="tab-builder" role="tab" onclick="switchMode('builder')" class="seg-btn">Build</button>
         <button type="button" id="tab-quiz" role="tab" onclick="switchMode('quiz')" class="seg-btn">Quiz</button>
+        <button type="button" id="tab-gym" role="tab" onclick="switchMode('gym')" class="seg-btn">Gym</button>
       </div>
 
       <div class="top-actions">
@@ -493,6 +494,8 @@
 
       <div id="quiz-card" class="panel prompt-card"></div>
     </section>
+    <!-- ===================== GYM ===================== -->
+    <section id="view-gym" class="hidden"><div id="gym-root"></div></section>
   </main>
 
   <!-- ===================== VERB LIST ===================== -->
@@ -642,6 +645,7 @@
     </div>
   </div>
 
+  <script src="gym.js"></script>
   <script>
     const VERBS_DB = [
       // --- 1st Conjugation (-o, -are) [32 verbs: 23 L1 + 9 L2] ---
@@ -1211,6 +1215,7 @@
       dealSorterDeck();
       nextBuilderChallenge();
       if (state.mode === "quiz") newQuizRound();
+      if (state.mode === "gym") Gym.refresh();
       if (changed) showSorterFeedback(POOL_NOTE, "warn");
     }
 
@@ -1231,6 +1236,7 @@
       dealSorterDeck();
       nextBuilderChallenge();
       if (state.mode === "quiz") newQuizRound();
+      if (state.mode === "gym") Gym.refresh();
       if (changed) showSorterFeedback(POOL_NOTE, "warn");
     }
 
@@ -1251,6 +1257,7 @@
       dealSorterDeck();
       nextBuilderChallenge();
       if (state.mode === "quiz") newQuizRound();
+      if (state.mode === "gym") Gym.refresh();
     }
 
     function applyConjPreset(conjArray) {
@@ -1260,6 +1267,7 @@
       dealSorterDeck();
       nextBuilderChallenge();
       if (state.mode === "quiz") newQuizRound();
+      if (state.mode === "gym") Gym.refresh();
     }
 
     function renderFilterBar() {
@@ -1278,12 +1286,13 @@
 
     function switchMode(mode) {
       state.mode = mode;
-      ["sorter", "builder", "quiz"].forEach(m => {
+      ["sorter", "builder", "quiz", "gym"].forEach(m => {
         document.getElementById(`view-${m}`).classList.toggle("hidden", mode !== m);
         document.getElementById(`tab-${m}`).classList.toggle("is-active", mode === m);
       });
       if (mode === "builder" && !state.currentChallenge) nextBuilderChallenge();
       if (mode === "quiz" && !quiz.q && quiz.asked === 0) newQuizRound();
+      if (mode === "gym") Gym.show();
     }
 
 
@@ -2163,7 +2172,193 @@
       checkBuiltVerb();
     });
 
+    // ================= GYM (Language Gym style activities) =================
+    const gym = { tense: "all", persons: [0, 1, 2, 3, 4, 5] };
+    const GYM_N = 10;
+    const gPick = arr => arr[Math.floor(Math.random() * arr.length)];
+    const gShuffle = arr => arr.map(v => [Math.random(), v]).sort((a, b) => a[0] - b[0]).map(x => x[1]);
+    const PERSON_SHORT = ["I", "you (sg)", "he / she / it", "we", "you (pl)", "they"];
+
+    function gymPool() { return getFilteredVerbs().filter(v => !v.builderSkip); }
+    function gymTenses() { return gym.tense === "all" ? ["present", "imperfect", "perfect"] : [gym.tense]; }
+    const gForm = (v, t, p) => getVerbDecomposition(v, t, p).full;
+    const gEng = (v, t, p) => englishPrompt(v, t, p).replace(/"/g, "");
+    const gEngShort = (v, t, p) => gEng(v, t, p).split(" / ")[0];
+    const gMeaning = v => (EN_GLOSS[v.id] || v.meaning.split(",")[0].split("(")[0].trim());
+    const gDict = v => `${v.pres1}, ${v.inf}, ${v.perf1}`;
+    // All (tense, person) readings of a form within one verb, so distractors are never also right
+    function gReadings(v, form) {
+      const out = [];
+      ["present", "imperfect", "perfect"].forEach(t => { for (let p = 0; p < 6; p++) if (gForm(v, t, p) === form) out.push(t + p); });
+      return out;
+    }
+    function gTarget(filter) {
+      const pool = gymPool();
+      for (let i = 0; i < 60; i++) {
+        const v = gPick(pool), t = gPick(gymTenses()), p = gPick(gym.persons);
+        const f = gForm(v, t, p);
+        if (!filter || filter(v, t, p, f)) return { v, t, p, f };
+      }
+      return null;
+    }
+    function gRounds(n, make) {
+      const out = [], seen = new Set();
+      for (let i = 0; i < n * 6 && out.length < n; i++) {
+        const r = make();
+        if (!r) continue;
+        const key = r.key || JSON.stringify(r).slice(0, 120);
+        if (seen.has(key)) continue;
+        seen.add(key); delete r.key; out.push(r);
+      }
+      return out;
+    }
+    const tenseName = t => t.charAt(0).toUpperCase() + t.slice(1);
+    const plain = f => /^[a-z]+$/.test(f);
+
+    function gymSetTense(t) {
+      gym.tense = t;
+      document.querySelectorAll("[data-gym-tense]").forEach(b => b.classList.toggle("is-active", b.dataset.gymTense === t));
+    }
+    function gymTogglePerson(p) {
+      const i = gym.persons.indexOf(p);
+      if (i > -1) { if (gym.persons.length === 1) return; gym.persons.splice(i, 1); } else gym.persons.push(p);
+      document.querySelectorAll("[data-gym-person]").forEach(b => b.classList.toggle("is-active", gym.persons.includes(Number(b.dataset.gymPerson))));
+    }
+    function gymControls() {
+      return `
+        <div class="flex flex-wrap items-center gap-x-5 gap-y-3 mb-2">
+          <div class="filter-group"><span class="label">Tense</span>
+            <div class="seg seg-sm seg-red">${["all", "present", "imperfect", "perfect"].map(t =>
+              `<button type="button" class="seg-btn${gym.tense === t ? " is-active" : ""}" data-gym-tense="${t}" onclick="gymSetTense('${t}')">${t === "all" ? "All" : tenseName(t)}</button>`).join("")}</div>
+          </div>
+          <div class="filter-group"><span class="label">Persons</span>
+            ${PERSON_SHORT.map((l, p) => `<button type="button" class="pill${gym.persons.includes(p) ? " is-active" : ""}" style="--c:#48484d" data-gym-person="${p}" onclick="gymTogglePerson(${p})">${l}</button>`).join("")}
+          </div>
+        </div>`;
+    }
+
+    const GYM_ACTIVITIES = [
+      { id: "conjugate", group: "Verb forms", icon: "✍️", title: "Conjugate", desc: "Type the Latin for the verb, tense and person shown.",
+        make() {
+          return { type: "typed", rounds: gRounds(GYM_N, () => {
+            const x = gTarget(); if (!x) return null;
+            const answers = [x.f];
+            if (x.v.id === "eo" && x.t === "perfect") answers.push("iv" + getVerbDecomposition(x.v, "perfect", x.p).ending);
+            return { key: x.f, prompt: `"${gEngShort(x.v, x.t, x.p)}"`, sub: `${gDict(x.v)} &middot; ${tenseName(x.t)} &middot; ${PERSONS[x.p].label}`,
+              answers, show: x.f, latin: true, explain: getVerbDecomposition(x.v, x.t, x.p).explanation };
+          }) };
+        } },
+      { id: "table", group: "Verb forms", icon: "🧩", title: "Gapped table", desc: "Fill the gaps in a conjugation from memory.",
+        make() {
+          return { type: "table", rounds: gRounds(4, () => {
+            const v = gPick(gymPool()), t = gPick(gymTenses());
+            if (!v) return null;
+            const hide = new Set(gShuffle([0, 1, 2, 3, 4, 5]).slice(0, 3));
+            return { key: v.id + t, title: `${v.pres1}, ${v.inf} (${v.meaning})`, sub: `${tenseName(t)} tense`,
+              rows: [0, 1, 2, 3, 4, 5].map(p => ({ label: PERSON_SHORT[p], answer: gForm(v, t, p), hidden: hide.has(p),
+                alts: v.id === "eo" && t === "perfect" ? ["iv" + getVerbDecomposition(v, t, p).ending] : [] })) };
+          }) };
+        } },
+      { id: "table-bank", group: "Verb forms", icon: "🧱", title: "Gapped table with word bank", desc: "Fill the gaps by picking forms from a bank, with decoys.",
+        make() {
+          return { type: "table", rounds: gRounds(4, () => {
+            const v = gPick(gymPool()), t = gPick(gymTenses());
+            if (!v) return null;
+            const hide = new Set(gShuffle([0, 1, 2, 3, 4, 5]).slice(0, 4));
+            const forms = [0, 1, 2, 3, 4, 5].map(p => gForm(v, t, p));
+            const other = ["present", "imperfect", "perfect"].filter(x => x !== t);
+            const extra = gShuffle([0, 1, 2, 3, 4, 5].flatMap(p => other.map(o => gForm(v, o, p)))).filter(f => !forms.includes(f)).slice(0, 3);
+            return { key: v.id + t, title: `${v.pres1}, ${v.inf} (${v.meaning})`, sub: `${tenseName(t)} tense: tap a gap, then a form from the bank`, bank: true, extra,
+              rows: [0, 1, 2, 3, 4, 5].map(p => ({ label: PERSON_SHORT[p], answer: forms[p], hidden: hide.has(p) })) };
+          }) };
+        } },
+      { id: "ending", group: "Verb forms", icon: "🔚", title: "Pick the ending", desc: "The stem is given. Choose the ending that makes the form asked for.",
+        make() {
+          return { type: "mcq", rounds: gRounds(GYM_N, () => {
+            const x = gTarget(); if (!x) return null;
+            const d = getVerbDecomposition(x.v, x.t, x.p);
+            const tail = x.f.slice(d.stem.length);
+            if (!tail) return null;
+            const cands = [];
+            ["present", "imperfect", "perfect"].forEach(t => { for (let p = 0; p < 6; p++) {
+              const f = gForm(x.v, t, p);
+              if (f.startsWith(d.stem) && f !== x.f && !gReadings(x.v, f).includes(x.t + x.p)) cands.push(f.slice(d.stem.length));
+            } });
+            const wrong = gShuffle([...new Set(cands)].filter(c => c && c !== tail)).slice(0, 2);
+            if (wrong.length < 2) return null;
+            return { key: x.f, prompt: `<span class="gym-latin">${d.stem}–</span> = "${gEngShort(x.v, x.t, x.p)}"`, sub: `${gDict(x.v)} &middot; ${tenseName(x.t)}`,
+              options: gShuffle(["-" + tail, ...wrong.map(w => "-" + w)]), answer: "-" + tail, latinOptions: true,
+              explain: `${d.stem}<b>${tail}</b> = ${x.f}.` };
+          }) };
+        } },
+      { id: "match-meaning", group: "Vocabulary", icon: "🔗", title: "Match up: meanings", desc: "Pair each Latin verb with its English meaning.",
+        make() {
+          return { type: "match", rounds: gRounds(3, () => {
+            const pool = gShuffle(gymPool());
+            const chosen = [], seen = new Set();
+            for (const v of pool) { const m = gMeaning(v); if (!seen.has(m)) { seen.add(m); chosen.push(v); } if (chosen.length === 6) break; }
+            if (chosen.length < 4) return null;
+            return { key: chosen.map(v => v.id).join(), title: "Match the verbs to their meanings", left: chosen.map(v => v.pres1), right: chosen.map(gMeaning),
+              pairs: Object.fromEntries(chosen.map((_, i) => [i, i])), latinLeft: true };
+          }) };
+        } },
+      { id: "match-person", group: "Verb forms", icon: "👥", title: "Match up: forms", desc: "Pair each form of one verb with its English.",
+        make() {
+          return { type: "match", rounds: gRounds(3, () => {
+            const v = gPick(gymPool()), t = gPick(gymTenses());
+            if (!v) return null;
+            const forms = [], eng = [];
+            [0, 1, 2, 3, 4, 5].forEach(p => { const f = gForm(v, t, p); if (!forms.includes(f)) { forms.push(f); eng.push(gEngShort(v, t, p)); } });
+            return { key: v.id + t, title: `${v.pres1}: ${t} tense`, left: forms, right: eng, pairs: Object.fromEntries(forms.map((_, i) => [i, i])), latinLeft: true };
+          }) };
+        } },
+      { id: "one-of-three", group: "Vocabulary", icon: "3️⃣", title: "One of three", desc: "What does the verb mean? Three to choose from.",
+        make() {
+          const pool = gymPool();
+          return { type: "mcq", rounds: gRounds(GYM_N, () => {
+            const v = gPick(pool); if (!v) return null;
+            const right = gMeaning(v);
+            const wrong = gShuffle([...new Set(VERBS_DB.filter(x => x.id !== v.id && !x.builderSkip).map(gMeaning))].filter(m => m !== right)).slice(0, 2);
+            return { key: v.id, prompt: v.pres1, latinPrompt: true, sub: `${v.inf}, ${v.perf1}`, options: gShuffle([right, ...wrong]), answer: right, explain: `${v.pres1} means "${v.meaning}".` };
+          }) };
+        } },
+      { id: "anagram", group: "Spelling", icon: "🔤", title: "Anagram", desc: "Unscramble the letters to make the Latin form.",
+        make() {
+          return { type: "anagram", rounds: gRounds(GYM_N, () => {
+            const x = gTarget((v, t, p, f) => plain(f) && f.length >= 4 && f.length <= 12); if (!x) return null;
+            return { key: x.f, prompt: `"${gEngShort(x.v, x.t, x.p)}"`, sub: `${gDict(x.v)} &middot; ${tenseName(x.t)}`, answer: x.f };
+          }) };
+        } },
+      { id: "robot", img: "gym/robot.jpg", group: "Spelling", icon: "🤖", title: "Beat the Robot", desc: "Put the vowels back before the robot finishes.",
+        make() {
+          return { type: "robot", rounds: gRounds(GYM_N, () => {
+            const x = gTarget((v, t, p, f) => plain(f) && f.length >= 4); if (!x) return null;
+            return { key: x.f, prompt: `"${gEngShort(x.v, x.t, x.p)}"`, sub: `${gDict(x.v)} &middot; ${tenseName(x.t)}`, answer: x.f };
+          }) };
+        } },
+      { id: "boxing", img: "gym/gloves.jpg", group: "Games", icon: "🥊", title: "Boxing", desc: "Two answers, six seconds. Punch the right translation to win.",
+        make() {
+          return { type: "boxing", rounds: gRounds(40, () => {
+            const x = gTarget(); if (!x) return null;
+            const right = gEngShort(x.v, x.t, x.p);
+            const reads = gReadings(x.v, x.f);
+            const cands = [];
+            ["present", "imperfect", "perfect"].forEach(t => { for (let p = 0; p < 6; p++) if (!reads.includes(t + p)) cands.push(gEngShort(x.v, t, p)); });
+            const wrong = gPick(cands.filter(c => c !== right));
+            if (!wrong) return null;
+            return { key: x.f, prompt: x.f, latinPrompt: true, sub: gDict(x.v), options: gShuffle([right, wrong]), answer: right,
+              explain: `${x.f} = "${right}".` };
+          }) };
+        } }
+    ];
+
+    function gymInit() {
+      Gym.init({ root: "gym-root", familyWord: "conjugation", usesCases: false, activities: GYM_ACTIVITIES, controls: gymControls,
+        glovesImg: "gym/gloves.jpg", robotImg: "gym/robot.jpg", wallImg: "gym/wall.jpg" });
+    }
+
     window.addEventListener("DOMContentLoaded", () => {
+      gymInit();
       const byLevel = [1, 2, 3].map(l => VERBS_DB.filter(v => v.level === l).length);
       document.getElementById("header-verb-count").textContent = VERBS_DB.length;
       document.getElementById("verblist-sub").textContent =
@@ -2173,6 +2368,7 @@
       dealSorterDeck();
       nextBuilderChallenge();
       if (state.mode === "quiz") newQuizRound();
+      if (state.mode === "gym") Gym.refresh();
     });
   </script>
 </body>
